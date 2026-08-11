@@ -1,0 +1,52 @@
+name: repro
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  getcolumns:
+    # Two driver versions x two server versions. The driver axis is the point: 13.2.1 predates the
+    # sp_columns_170 probe, 13.4.0 has it, so the two logs bracket the change exactly.
+    strategy:
+      fail-fast: false
+      matrix:
+        driver: ["13.2.1.jre11", "13.4.0.jre11"]
+        server: ["2019-latest", "2022-latest"]
+
+    name: driver ${{ matrix.driver }} / SQL Server ${{ matrix.server }}
+    runs-on: ubuntu-latest
+
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:${{ matrix.server }}
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: "Repro_Pass123!"
+          SA_PASSWORD: "Repro_Pass123!"
+        ports:
+          - 1433:1433
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Fetch the driver from Maven Central
+        run: |
+          curl -sSfLO "https://repo1.maven.org/maven2/com/microsoft/sqlserver/mssql-jdbc/${{ matrix.driver }}/mssql-jdbc-${{ matrix.driver }}.jar"
+          ls -l "mssql-jdbc-${{ matrix.driver }}.jar"
+
+      - name: Run the repro
+        run: |
+          java -cp "mssql-jdbc-${{ matrix.driver }}.jar" Repro.java \
+            "jdbc:sqlserver://127.0.0.1:1433;databaseName=master;user=sa;password=Repro_Pass123!;encrypt=true;trustServerCertificate=true" \
+            | tee "repro-${{ matrix.driver }}-${{ matrix.server }}.log"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repro-${{ matrix.driver }}-${{ matrix.server }}
+          path: repro-*.log
